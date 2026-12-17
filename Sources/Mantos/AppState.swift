@@ -38,7 +38,9 @@ final class AppState: ObservableObject {
         items(in: category).filter { $0.locked == nil }.reduce(0) { $0 + $1.size }
     }
 
-    func lockedCount(in category: CategoryID) -> Int { items(in: category).filter { $0.locked != nil }.count }
+    /// What the lists show: locked items are hidden, since nothing can be done with them.
+    /// They're still checked on every scan and appear once they become safe.
+    func visibleItems(in category: CategoryID) -> [CleanItem] { items(in: category).filter { $0.locked == nil } }
 
     var totalFound: Int64 { CategoryID.junk.reduce(0) { $0 + totalSize(of: $1) } }
 
@@ -66,7 +68,7 @@ final class AppState: ObservableObject {
     // MARK: Folders
 
     func folderItems(_ folder: URL, _ category: CategoryID) -> [CleanItem] {
-        (folderResults[folder] ?? []).filter { $0.category == category }
+        (folderResults[folder] ?? []).filter { $0.category == category && $0.locked == nil }
     }
 
     func folderTotal(_ folder: URL) -> Int64 {

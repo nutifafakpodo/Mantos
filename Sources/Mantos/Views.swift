@@ -280,7 +280,7 @@ struct CategoryCard: View {
             Text(category.title).font(.headline)
             Text(formatBytes(state.totalSize(of: category)))
                 .font(.title3.bold()).monospacedDigit()
-            Text("\(formatBytes(state.selectedSize(in: category))) selected · \(state.items(in: category).count) items")
+            Text("\(formatBytes(state.selectedSize(in: category))) selected · \(countLabel(state.visibleItems(in: category).count, "item"))")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
@@ -307,13 +307,8 @@ struct CategoryDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(category.title).font(.title2.bold())
                     Text(category.subtitle).foregroundStyle(.secondary)
-                    Text("\(formatBytes(state.totalSize(of: category))) safe to clean in \(state.items(in: category).count - state.lockedCount(in: category)) items")
+                    Text("\(formatBytes(state.totalSize(of: category))) safe to clean in \(countLabel(state.visibleItems(in: category).count, "item"))")
                         .font(.callout).monospacedDigit()
-                    if state.lockedCount(in: category) > 0 {
-                        Label("\(state.lockedCount(in: category)) protected items are locked because removing them could affect macOS or an open app.",
-                              systemImage: "lock.shield")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 Spacer()
                 if category == .largeFiles {
@@ -331,7 +326,7 @@ struct CategoryDetailView: View {
                     Button("Select All") { state.selectAll(in: category) }
                     Button("Select None") { state.selectNone(in: category) }
                 }
-                .disabled(state.items(in: category).isEmpty)
+                .disabled(state.visibleItems(in: category).isEmpty)
             }
             .padding(20)
             Divider()
@@ -340,14 +335,14 @@ struct CategoryDetailView: View {
                 Spacer()
                 ProgressView(category == .largeFiles ? "Searching your home folder for big files…" : "Scanning…")
                 Spacer()
-            } else if state.items(in: category).isEmpty {
+            } else if state.visibleItems(in: category).isEmpty {
                 Spacer()
                 ContentUnavailableView("All clean", systemImage: "checkmark.circle",
                                        description: Text("Nothing to clean here right now."))
                 Spacer()
             } else {
                 List {
-                    ForEach(state.items(in: category)) { item in
+                    ForEach(state.visibleItems(in: category)) { item in
                         ItemRow(item: item)
                     }
                 }
@@ -364,19 +359,14 @@ struct ItemRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let reason = item.locked {
-                Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(width: 16)
-                    .help("Protected: \(reason)")
-            } else {
-                Toggle("", isOn: Binding(get: { state.selection.contains(item.url) },
-                                         set: { _ in state.toggle(item) }))
-                    .labelsHidden().toggleStyle(.checkbox)
-            }
+            Toggle("", isOn: Binding(get: { state.selection.contains(item.url) },
+                                     set: { _ in state.toggle(item) }))
+                .labelsHidden().toggleStyle(.checkbox)
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable().frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(prettyName).lineLimit(1)
-                Text([item.locked.map { "Protected: \($0)" }, item.kind, item.displayPath]
+                Text([item.kind, item.displayPath]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
@@ -394,7 +384,6 @@ struct ItemRow: View {
                 .help("Show in Finder")
         }
         .padding(.vertical, 2)
-        .opacity(item.locked == nil ? 1 : 0.55)
         .contentShape(Rectangle())
         .onTapGesture { state.toggle(item) }
     }

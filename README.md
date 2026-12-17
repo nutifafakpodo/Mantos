@@ -72,7 +72,7 @@ Mantos is built to never break macOS or your apps:
 - **Open apps:** caches, logs and temp files of apps that are running are locked until you quit them, including folders whose name starts with an open app's name. Xcode data is locked while Xcode is open; running simulators and emulators are locked, and so is any runtime a running simulator uses.
 - **Open files:** large files and installers that another app has open, or that are mounted, are locked.
 - **Never searched:** `~/Library`, `~/Applications`, hidden folders (`.git`, `.venv`, `.docker`…), app bundles and photo libraries. Mantos also refuses to add system folders like `/System`, `/Library` or the whole disk.
-- Locked items show a 🔒 and the reason. They can't be selected, and every rule is checked again right before anything is removed.
+- Locked items are hidden from the lists, since nothing can be done with them. Every rule is checked on each scan (a locked item appears once it's safe, e.g. after you quit the app using it) and again right before anything is removed.
 - **Trash first:** items go to the Trash by default. Large files and anything from My Folders *always* go to the Trash, even with "Skip the Trash" on.
 - Every clean asks you to confirm first.
 
