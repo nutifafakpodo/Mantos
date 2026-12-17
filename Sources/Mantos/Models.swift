@@ -11,11 +11,12 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
     case installers
     case largeFiles
     case projectJunk   // only found inside folders you add
+    case simulators
 
     var id: String { rawValue }
 
     /// Clutter that's safe to think of as junk, as opposed to the user's own big files.
-    static var junk: [CategoryID] { standard.filter { $0 != .largeFiles } }
+    static var junk: [CategoryID] { standard.filter { $0 != .largeFiles && $0 != .simulators } }
 
     /// Categories Mantos scans on its own (folder-only kinds are left out).
     static var standard: [CategoryID] { allCases.filter { $0 != .projectJunk } }
@@ -30,6 +31,7 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
         case .installers: "Old Installers"
         case .largeFiles: "Large Files"
         case .projectJunk: "Rebuildable Project Files"
+        case .simulators: "Simulators & Emulators"
         }
     }
 
@@ -43,6 +45,7 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
         case .installers: "Disk images and installer packages sitting in Downloads."
         case .largeFiles: "The biggest files in your home folder. Review each one: these are your files, not junk."
         case .projectJunk: "Dependencies and build caches your tools recreate on demand."
+        case .simulators: "Old iPhone/iPad simulator runtimes, simulator data and Android emulators. Removed with Apple's own simulator tool."
         }
     }
 
@@ -56,6 +59,7 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
         case .installers: "externaldrive.badge.minus"
         case .largeFiles: "square.stack.3d.up.fill"
         case .projectJunk: "shippingbox.and.arrow.backward"
+        case .simulators: "iphone.gen3"
         }
     }
 
@@ -69,6 +73,7 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
         case .installers: .pink
         case .largeFiles: .red
         case .projectJunk: .green
+        case .simulators: .cyan
         }
     }
 
@@ -77,7 +82,7 @@ enum CategoryID: String, CaseIterable, Identifiable, Hashable {
     var selectedByDefault: Bool {
         switch self {
         case .userCaches, .logs, .tempFiles, .xcode: true
-        case .devCaches, .installers, .largeFiles, .projectJunk: false
+        case .devCaches, .installers, .largeFiles, .projectJunk, .simulators: false
         }
     }
 }
@@ -90,12 +95,23 @@ struct CleanItem: Identifiable, Hashable {
     var kind: String? = nil
     /// Set when removing this item could break macOS or an app. Locked items can't be cleaned.
     var locked: String? = nil
+    /// A friendlier name than the file name, when there is one.
+    var title: String? = nil
+    var action: CleanAction = .file
 
     var id: URL { url }
-    var name: String { url.lastPathComponent }
+    var name: String { title ?? url.lastPathComponent }
     var displayPath: String {
         url.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
     }
+}
+
+/// How an item is removed.
+enum CleanAction: Hashable {
+    case file                    // move to Trash, or delete
+    case simRuntime(id: String)  // xcrun simctl runtime delete
+    case simErase(udid: String)  // xcrun simctl erase
+    case androidAVD(ini: URL)    // Trash the .avd folder and its .ini
 }
 
 enum SidebarItem: Hashable {

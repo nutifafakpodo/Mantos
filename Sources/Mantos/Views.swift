@@ -15,6 +15,7 @@ struct ContentView: View {
                 }
                 Section("Review") {
                     sidebarRow(.largeFiles)
+                    sidebarRow(.simulators)
                 }
                 Section("My Folders") {
                     ForEach(state.folders, id: \.self) { folder in
@@ -107,6 +108,7 @@ private struct Dialogs: ViewModifier {
             }
         } message: {
             Text((largeCount > 0 ? "This includes \(largeCount) of your own large files. " : "")
+                 + (simCount > 0 ? "\(simCount) simulator items are removed with Xcode's simulator tool and can't be undone; Xcode can download runtimes again, and reset simulators start fresh. " : "")
                  + (deletePermanently
                     ? "These items will be deleted right away and can't be recovered."
                     : "Items go to the Trash, so you can put them back. Space is freed once you empty the Trash."))
@@ -123,6 +125,13 @@ private struct Dialogs: ViewModifier {
     }
 
     private var largeCount: Int { state.selectedItems.filter { $0.category == .largeFiles }.count }
+    private var simCount: Int {
+        // Runtimes and resets go through simctl; Android emulators go to the Trash, so they don't count.
+        state.selectedItems.filter {
+            if case .androidAVD = $0.action { return false }
+            return $0.category == .simulators
+        }.count
+    }
 
     private var confirmTitle: String {
         "Clean \(state.selectedItems.count) items (\(formatBytes(state.selectedSize)))?"
@@ -131,6 +140,7 @@ private struct Dialogs: ViewModifier {
     private func reportText(_ r: CleanReport) -> String {
         var text = "\(r.removed.count) items " + (r.movedToTrash ? "moved to the Trash." : "deleted.")
         if r.movedToTrash && !r.removed.isEmpty { text += " Empty the Trash to get the space back." }
+        if r.toolRemoved > 0 { text += "\n\n\(r.toolRemoved) simulator items were removed with Xcode's simulator tool." }
         if r.notStarted > 0 { text += "\n\nStopped: \(r.notStarted) items were left untouched." }
         if !r.failures.isEmpty {
             text += "\n\n\(r.failures.count) couldn't be fully removed:\n"

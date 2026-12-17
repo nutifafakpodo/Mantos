@@ -53,7 +53,7 @@ enum Scanner {
             ]
         case .installers:
             return [home.appendingPathComponent("Downloads")]
-        case .largeFiles, .projectJunk:
+        case .largeFiles, .projectJunk, .simulators:
             return [] // Scanned separately; never an "allowed root" for whole-folder cleaning.
         }
     }
@@ -64,7 +64,7 @@ enum Scanner {
         switch category {
         case .userCaches:
             return rootFolders(for: category).flatMap(children(of:))
-                .filter { $0.lastPathComponent != ownBundle }
+                .filter { $0.lastPathComponent != ownBundle } + appDataCaches()
         case .logs, .xcode:
             return rootFolders(for: category).flatMap(children(of:))
         case .tempFiles:
@@ -77,7 +77,7 @@ enum Scanner {
         case .devCaches:
             // Each cache folder is one item.
             return rootFolders(for: category).filter { fm.fileExists(atPath: $0.path) }
-        case .largeFiles, .projectJunk:
+        case .largeFiles, .projectJunk, .simulators:
             return []
         case .installers:
             let exts: Set<String> = ["dmg", "pkg", "mpkg", "xip", "iso"]
@@ -110,6 +110,7 @@ enum Scanner {
 
     static func scan(_ category: CategoryID, running: RunningApps) async -> [CleanItem] {
         if category == .largeFiles { return largeFiles(minimumBytes: largeFileThreshold, running: running) }
+        if category == .simulators { return DevTools.scan() }
         let urls = candidates(for: category)
         return await withTaskGroup(of: CleanItem?.self) { group in
             for url in urls {
@@ -130,6 +131,7 @@ enum Scanner {
     /// Large files: only a regular file (never a folder or link) inside the home folder.
     static func isSafeToRemove(_ item: CleanItem) -> Bool {
         if item.category == .projectJunk { return FolderScanner.isSafeToRemove(item) }
+        if item.category == .simulators { return DevTools.lockReason(for: item) == nil }
         if item.category == .largeFiles, FolderScanner.isInsideAddedFolder(item.url) {
             return FolderScanner.isSafeToRemove(item)
         }
@@ -140,8 +142,36 @@ enum Scanner {
         return path.hasPrefix(homePath) && v?.isRegularFile == true && v?.isSymbolicLink != true
     }
 
+    // MARK: Caches inside app data (Electron/Chromium apps like VS Code, Cursor, Slack)
+
+    static var appSupport: URL { home.appendingPathComponent("Library/Application Support") }
+
+    /// Cache folder names Chromium-based apps rebuild on their own.
+    static let appDataCacheNames: Set<String> = [
+        "Cache", "Code Cache", "GPUCache", "CachedData", "CachedExtensionVSIXs",
+        "DawnGraphiteCache", "DawnWebGPUCache", "ShaderCache", "GrShaderCache",
+    ]
+
+    /// Only apps that look like Chromium/Electron apps (they have "Code Cache" or "GPUCache").
+    static func appDataCaches() -> [URL] {
+        children(of: appSupport).filter { !Protection.isAppleOwned($0.lastPathComponent) }.flatMap { app -> [URL] in
+            let kids = children(of: app)
+            let names = Set(kids.map(\.lastPathComponent))
+            guard names.contains("Code Cache") || names.contains("GPUCache") else { return [] }
+            return kids.filter { appDataCacheNames.contains($0.lastPathComponent) }
+        }
+    }
+
+    /// ~/Library/Application Support/<App>/<known cache folder>
+    static func isAppDataCache(_ url: URL) -> Bool {
+        let u = url.standardizedFileURL
+        return appDataCacheNames.contains(u.lastPathComponent)
+            && u.deletingLastPathComponent().deletingLastPathComponent().path == appSupport.standardizedFileURL.path
+    }
+
     /// True only for paths strictly inside one of the allowed roots.
     static func isSafeToRemove(_ url: URL) -> Bool {
+        if isAppDataCache(url) { return true }
         let path = url.standardizedFileURL.path
         return allowedRoots.contains { root in
             let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"

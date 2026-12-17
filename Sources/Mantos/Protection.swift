@@ -34,6 +34,10 @@ enum Protection {
     static func lockReason(for url: URL, in category: CategoryID, running: RunningApps) -> String? {
         let name = url.lastPathComponent
         switch category {
+        case .userCaches where Scanner.isAppDataCache(url):
+            // App-data caches belong to the folder above (e.g. "Cursor" for Cursor/Code Cache).
+            let app = url.deletingLastPathComponent().lastPathComponent
+            if running.owns(app) { return "In use by an open app (\(app)). Quit it, then scan again." }
         case .userCaches, .tempFiles:
             if isAppleOwned(name) { return "Used by macOS" }
             if running.owns(name) { return "In use by an open app. Quit it, then scan again." }
@@ -45,8 +49,8 @@ enum Protection {
             } else if running.isRunning("com.apple.dt.xcode") {
                 return "Xcode is open. Quit it, then scan again."
             }
-        case .devCaches, .projectJunk:
-            break // Download caches: tools fetch again what they need.
+        case .devCaches, .projectJunk, .simulators:
+            break // Simulators are checked live by DevTools. // Download caches: tools fetch again what they need.
         case .installers, .largeFiles:
             if isOpen(url) { return "Open in another app (or mounted)" }
         }
@@ -86,6 +90,8 @@ struct RunningApps: Sendable {
     func owns(_ folderName: String) -> Bool {
         let n = folderName.lowercased()
         if ids.contains(n) || names.contains(n) { return true }
+        // "Claude-3p", "Cursor Nightly"… likely belong to the open app of that name. Better to lock too much.
+        if names.contains(where: { $0.count >= 4 && n.hasPrefix($0) }) { return true }
         return ids.contains { n.hasPrefix($0 + ".") || $0.hasPrefix(n + ".") }
     }
 }

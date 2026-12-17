@@ -221,6 +221,7 @@ struct CleanReport: Identifiable {
     var failures: [(name: String, reason: String)] = []
     var movedToTrash: Bool
     var notStarted = 0   // items left alone because you pressed Stop
+    var toolRemoved = 0  // simulator items removed with simctl (they can't go to the Trash)
 }
 
 enum Cleaner {
@@ -243,6 +244,22 @@ enum Cleaner {
             // Check again: an app may have been opened, or a file opened, since the scan.
             if let reason = Protection.lockReason(for: item.url, in: item.category, running: running) {
                 report.failures.append((item.name, "Skipped: \(reason)"))
+                continue
+            }
+            // Simulators and emulators: re-check live state, then use simctl / the Trash.
+            if item.category == .simulators {
+                if let reason = DevTools.lockReason(for: item) {
+                    report.failures.append((item.name, "Skipped: \(reason)"))
+                    continue
+                }
+                do {
+                    try DevTools.perform(item)
+                    report.removed.append(item.url)
+                    report.freed += item.size
+                    report.toolRemoved += 1
+                } catch {
+                    report.failures.append((item.name, error.localizedDescription))
+                }
                 continue
             }
             // Your own large files always go to the Trash, so a mistake can be undone.
