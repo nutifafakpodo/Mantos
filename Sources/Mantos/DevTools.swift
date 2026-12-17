@@ -195,9 +195,13 @@ enum DevTools {
             let r = simctl(["erase", udid])
             if r.status != 0 { throw ToolError(message: r.err.isEmpty ? "simctl could not reset the simulator" : r.err) }
         case .androidAVD(let ini):
-            try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+            var trashed: NSURL?
+            try FileManager.default.trashItem(at: item.url, resultingItemURL: &trashed)
+            TrashStore.remember(trashed: trashed as URL?, original: item.url)
             if FileManager.default.fileExists(atPath: ini.path) {
-                try? FileManager.default.trashItem(at: ini, resultingItemURL: nil)
+                var trashedIni: NSURL?
+                try? FileManager.default.trashItem(at: ini, resultingItemURL: &trashedIni)
+                TrashStore.remember(trashed: trashedIni as URL?, original: ini)
             }
         case .file:
             throw ToolError(message: "Not a simulator item")

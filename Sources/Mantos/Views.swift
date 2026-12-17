@@ -16,6 +16,15 @@ struct ContentView: View {
                 Section("Review") {
                     sidebarRow(.largeFiles)
                     sidebarRow(.simulators)
+                    HStack {
+                        Label("Trash", systemImage: "trash")
+                        Spacer()
+                        if !state.trashItems.isEmpty {
+                            Text(formatBytes(state.trashTotal))
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .tag(SidebarItem.trash)
                 }
                 Section("My Folders") {
                     ForEach(state.folders, id: \.self) { folder in
@@ -88,9 +97,10 @@ struct ContentView: View {
                 case .overview: OverviewView()
                 case .category(let cat): CategoryDetailView(category: cat)
                 case .folder(let url): FolderDetailView(folder: url)
+                case .trash: TrashView()
                 }
             }
-            .safeAreaInset(edge: .bottom) { cleanBar }
+            .safeAreaInset(edge: .bottom) { if state.sidebar != .trash { cleanBar } }
     }
 }
 
@@ -498,7 +508,7 @@ struct CleanProgressSheet: View {
                     .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(progress.stopping ? "Stopping…"
-                         : progress.movingToTrash ? "Moving to the Trash…" : "Deleting…")
+                         : progress.title ?? (progress.movingToTrash ? "Moving to the Trash…" : "Deleting…"))
                         .font(.headline)
                     Text("\(min(progress.done + 1, progress.total)) of \(progress.total) items")
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
@@ -544,5 +554,181 @@ struct CleanProgressSheet: View {
         }
         .padding(22)
         .frame(width: 440)
+    }
+}
+
+// MARK: - Trash
+
+struct TrashView: View {
+    @EnvironmentObject var state: AppState
+    @State private var confirm: TrashAction?
+
+    enum TrashAction: Identifiable {
+        case deleteSelected, emptyAll
+        var id: Int { self == .deleteSelected ? 0 : 1 }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if state.trashNeedsAccess {
+                accessNeeded
+            } else if state.trashLoading && state.trashItems.isEmpty {
+                Spacer(); ProgressView("Reading the Trash…"); Spacer()
+            } else if state.trashItems.isEmpty {
+                Spacer()
+                ContentUnavailableView("The Trash is empty", systemImage: "trash",
+                                       description: Text("Nothing to restore or delete."))
+                Spacer()
+            } else {
+                List {
+                    ForEach(state.trashItems) { TrashRow(item: $0) }
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                actionBar
+            }
+        }
+        .navigationTitle("Trash")
+        .task { state.loadTrash() }
+        .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
+                            presenting: confirm) { action in
+            Button(action == .emptyAll ? "Empty Trash" : "Delete Permanently", role: .destructive) {
+                state.deleteTrash(all: action == .emptyAll)
+            }
+        } message: { _ in
+            Text("This can't be undone.")
+        }
+        .alert("Trash", isPresented: Binding(get: { state.trashMessage != nil }, set: { if !$0 { state.trashMessage = nil } })) {
+            Button("OK") { state.trashMessage = nil }
+        } message: { Text(state.trashMessage ?? "") }
+    }
+
+    private var confirmTitle: String {
+        switch confirm {
+        case .emptyAll: "Delete all \(state.trashItems.count) items in the Trash (\(formatBytes(state.trashTotal)))?"
+        default: "Delete \(state.trashSelection.count) items for good (\(formatBytes(state.trashSelectedSize)))?"
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "trash.fill")
+                .font(.title).foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(Color.gray.gradient, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Trash").font(.title2.bold())
+                Text("Put items back where they came from, or delete them for good. Space is only freed once they're deleted.")
+                    .foregroundStyle(.secondary)
+                if !state.trashItems.isEmpty {
+                    Text("\(formatBytes(state.trashTotal)) in \(state.trashItems.count) items")
+                        .font(.callout).monospacedDigit()
+                }
+            }
+            Spacer()
+            HStack {
+                Button("Select All") { state.trashSelection = Set(state.trashItems.map(\.url)) }
+                Button("Select None") { state.trashSelection.removeAll() }
+                Button { state.loadTrash() } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Read the Trash again")
+            }
+            .disabled(state.trashNeedsAccess)
+        }
+        .padding(20)
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(state.trashSelection.count) items selected").font(.headline)
+                Text(formatBytes(state.trashSelectedSize)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer()
+            Button("Empty Trash…") { confirm = .emptyAll }
+                .disabled(state.cleaning)
+            Button { state.restoreSelectedTrash() } label: {
+                Label("Put Back", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(state.trashSelection.isEmpty || state.cleaning || !canRestoreSelection)
+            .help(canRestoreSelection ? "Move the selected items back to where they came from"
+                                      : "Some selected items have no known original location")
+            Button(role: .destructive) { confirm = .deleteSelected } label: {
+                Label("Delete Permanently", systemImage: "trash.slash")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .disabled(state.trashSelection.isEmpty || state.cleaning)
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var canRestoreSelection: Bool {
+        state.trashItems.filter { state.trashSelection.contains($0.url) }.allSatisfy { $0.original != nil }
+    }
+
+    private var accessNeeded: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "lock.shield").font(.system(size: 44)).foregroundStyle(.secondary)
+            Text("Mantos needs Full Disk Access to show your Trash").font(.title3.bold())
+            Text("macOS protects the Trash. Turn on Mantos in Privacy & Security → Full Disk Access, then quit and reopen Mantos.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 440)
+            HStack {
+                Button("Open Full Disk Access Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Check Again") { state.loadTrash() }
+            }
+            Spacer()
+        }
+        .padding()
+    }
+}
+
+struct TrashRow: View {
+    @EnvironmentObject var state: AppState
+    let item: TrashStore.Item
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle("", isOn: Binding(get: { state.trashSelection.contains(item.url) },
+                                     set: { _ in state.toggleTrash(item.url) }))
+                .labelsHidden().toggleStyle(.checkbox)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                .resizable().frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).lineLimit(1)
+                Text(origin).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            if let date = item.trashedAt {
+                Text(date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+            }
+            Group {
+                if let size = state.trashSizes[item.url] {
+                    Text(formatBytes(size)).monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .frame(width: 80, alignment: .trailing)
+            Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(.borderless).help("Show in Finder")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture { state.toggleTrash(item.url) }
+    }
+
+    private var origin: String {
+        guard let original = item.original else { return "Original location unknown" }
+        let path = original.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
+        return "From " + path
     }
 }

@@ -118,6 +118,7 @@ enum SidebarItem: Hashable {
     case overview
     case category(CategoryID)
     case folder(URL)
+    case trash
 }
 
 func formatBytes(_ bytes: Int64) -> String {

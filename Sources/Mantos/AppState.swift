@@ -12,6 +12,14 @@ final class AppState: ObservableObject {
     @Published var disk = DiskInfo.current()
     @Published var lastReport: CleanReport?
     @Published var cleanProgress: CleanProgress?
+
+    // Trash
+    @Published var trashItems: [TrashStore.Item] = []
+    @Published var trashSizes: [URL: Int64] = [:]
+    @Published var trashSelection: Set<URL> = []
+    @Published var trashNeedsAccess = false
+    @Published var trashLoading = false
+    @Published var trashMessage: String?
     private var stopFlag = StopFlag()
     @Published var sidebar: SidebarItem? = .overview
 
@@ -52,6 +60,7 @@ final class AppState: ObservableObject {
     func scanAll() {
         for category in CategoryID.standard { scan(category) }
         for folder in folders { scanFolder(folder) }
+        loadTrash()
     }
 
     // MARK: Folders
@@ -177,6 +186,7 @@ final class AppState: ObservableObject {
             }
             selection.subtract(removed)
             disk = DiskInfo.current()
+            loadTrash()
             cleanProgress?.done = targets.count
             cleanProgress?.doneBytes = totalBytes
             try? await Task.sleep(nanoseconds: 400_000_000) // let the bar reach the end
@@ -184,6 +194,92 @@ final class AppState: ObservableObject {
             cleaning = false
             try? await Task.sleep(nanoseconds: 350_000_000) // let the sheet close before the summary
             lastReport = report
+        }
+    }
+
+    // MARK: Trash
+
+    var trashTotal: Int64 { trashItems.reduce(0) { $0 + (trashSizes[$1.url] ?? 0) } }
+    var trashSelectedSize: Int64 { trashSelection.reduce(0) { $0 + (trashSizes[$1] ?? 0) } }
+
+    func loadTrash() {
+        guard !trashLoading else { return }
+        trashLoading = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { TrashStore.list() }.value
+            switch result {
+            case .needsAccess:
+                trashNeedsAccess = true
+                trashItems = []
+            case .items(let items):
+                trashNeedsAccess = false
+                trashItems = items
+                trashSelection.formIntersection(items.map(\.url))
+                for item in items where trashSizes[item.url] == nil {
+                    Task.detached(priority: .utility) {
+                        let size = Scanner.allocatedSize(of: item.url)
+                        await MainActor.run { self.trashSizes[item.url] = size }
+                    }
+                }
+            }
+            trashLoading = false
+        }
+    }
+
+    func toggleTrash(_ url: URL) {
+        if trashSelection.contains(url) { trashSelection.remove(url) } else { trashSelection.insert(url) }
+    }
+
+    func restoreSelectedTrash() {
+        let items = trashItems.filter { trashSelection.contains($0.url) }
+        var restored = 0
+        var problems: [String] = []
+        for item in items {
+            do { _ = try TrashStore.restore(item); restored += 1 }
+            catch { problems.append("• \(item.name): \(error.localizedDescription)") }
+        }
+        trashSelection.removeAll()
+        trashMessage = "\(restored) items put back where they came from."
+            + (problems.isEmpty ? "" : "\n\nNot restored:\n" + problems.joined(separator: "\n"))
+        loadTrash()
+    }
+
+    /// Permanently deletes the selected Trash items (or all of them), with the progress window.
+    func deleteTrash(all: Bool) {
+        let targets = trashItems.filter { all || trashSelection.contains($0.url) }
+        guard !targets.isEmpty, !cleaning else { return }
+        cleaning = true
+        let stop = StopFlag()
+        stopFlag = stop
+        let sizes = trashSizes
+        let total = targets.reduce(0) { $0 + (sizes[$1.url] ?? 0) }
+        cleanProgress = CleanProgress(title: "Deleting from the Trash…", total: targets.count, done: 0,
+                                      totalBytes: max(total, 1), doneBytes: 0,
+                                      current: targets[0].name, movingToTrash: false)
+        Task {
+            let (deleted, problems, notStarted) = await Task.detached(priority: .userInitiated) {
+                var deleted = 0, done: Int64 = 0, problems: [String] = [], notStarted = 0
+                for (i, item) in targets.enumerated() {
+                    if stop.isSet { notStarted = targets.count - i; break }
+                    DispatchQueue.main.async { self.cleanProgress?.done = i; self.cleanProgress?.current = item.name }
+                    do { try TrashStore.deletePermanently(item.url); deleted += 1 }
+                    catch { problems.append("• \(item.name): \(error.localizedDescription)") }
+                    done += sizes[item.url] ?? 0
+                    let soFar = done
+                    DispatchQueue.main.async { self.cleanProgress?.done = i + 1; self.cleanProgress?.doneBytes = soFar }
+                }
+                return (deleted, problems, notStarted)
+            }.value
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            cleanProgress = nil
+            cleaning = false
+            trashSelection.removeAll()
+            disk = DiskInfo.current()
+            loadTrash()
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            trashMessage = "\(deleted) items deleted for good."
+                + (notStarted > 0 ? " Stopped: \(notStarted) items left in the Trash." : "")
+                + (problems.isEmpty ? "" : "\n\nCouldn't delete:\n" + problems.joined(separator: "\n"))
         }
     }
 
@@ -195,6 +291,7 @@ final class AppState: ObservableObject {
 }
 
 struct CleanProgress {
+    var title: String? = nil   // overrides the default heading
     var total: Int
     var done: Int
     var totalBytes: Int64
@@ -269,7 +366,9 @@ enum Cleaner {
                 if permanently {
                     try fm.removeItem(at: item.url)
                 } else {
-                    try fm.trashItem(at: item.url, resultingItemURL: nil)
+                    var trashed: NSURL?
+                    try fm.trashItem(at: item.url, resultingItemURL: &trashed)
+                    TrashStore.remember(trashed: trashed as URL?, original: item.url)
                 }
                 report.removed.append(item.url)
                 report.freed += item.size
