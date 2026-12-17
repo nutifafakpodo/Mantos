@@ -27,8 +27,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Mantos</string>
   <key>CFBundleIconFile</key><string>Mantos</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -40,7 +40,8 @@ PLIST
 # Sign with a stable local identity when this Mac has one, so macOS keeps
 # privacy permissions (like Full Disk Access) across rebuilds. Otherwise ad-hoc.
 IDENTITY="Mantos Local Signing"
-if security find-identity -v -p codesigning | grep -q "\"$IDENTITY\""; then
+# MANTOS_ADHOC=1 forces ad-hoc signing (used for release DMGs).
+if [ "${MANTOS_ADHOC:-0}" != "1" ] && security find-identity -v -p codesigning | grep -q "\"$IDENTITY\""; then
   codesign --force --deep --sign "$IDENTITY" "$APP"
 else
   codesign --force --deep --sign - "$APP"
