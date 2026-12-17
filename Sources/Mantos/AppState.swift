@@ -1,0 +1,227 @@
+import Foundation
+import SwiftUI
+import AppKit
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var results: [CategoryID: [CleanItem]] = [:]
+    @Published var selection: Set<URL> = []
+    @Published var scanning: Set<CategoryID> = []
+    @Published var cleaning = false
+    @Published var hasScanned = false
+    @Published var disk = DiskInfo.current()
+    @Published var lastReport: CleanReport?
+    @Published var sidebar: SidebarItem? = .overview
+
+    // Folders you add (e.g. Projects). Saved between launches.
+    @Published var folders: [URL] = FolderScanner.addedFolders
+    @Published var folderResults: [URL: [CleanItem]] = [:]
+    @Published var scanningFolders: Set<URL> = []
+    @Published var folderRefusal: String?
+
+    var isScanning: Bool { !scanning.isEmpty || !scanningFolders.isEmpty }
+
+    func items(in category: CategoryID) -> [CleanItem] { results[category] ?? [] }
+
+    /// Bytes that can safely be cleaned (locked items don't count).
+    func totalSize(of category: CategoryID) -> Int64 {
+        items(in: category).filter { $0.locked == nil }.reduce(0) { $0 + $1.size }
+    }
+
+    func lockedCount(in category: CategoryID) -> Int { items(in: category).filter { $0.locked != nil }.count }
+
+    var totalFound: Int64 { CategoryID.junk.reduce(0) { $0 + totalSize(of: $1) } }
+
+    /// Everything selected, once each (a large file can show up both in Large Files and in a folder).
+    var selectedItems: [CleanItem] {
+        var seen = Set<URL>()
+        return (results.values.flatMap { $0 } + folderResults.values.flatMap { $0 })
+            .filter { selection.contains($0.url) && seen.insert($0.url).inserted }
+    }
+
+    var selectedSize: Int64 { selectedItems.reduce(0) { $0 + $1.size } }
+
+    func selectedSize(in category: CategoryID) -> Int64 {
+        items(in: category).filter { selection.contains($0.url) }.reduce(0) { $0 + $1.size }
+    }
+
+    // MARK: Scanning
+
+    func scanAll() {
+        for category in CategoryID.standard { scan(category) }
+        for folder in folders { scanFolder(folder) }
+    }
+
+    // MARK: Folders
+
+    func folderItems(_ folder: URL, _ category: CategoryID) -> [CleanItem] {
+        (folderResults[folder] ?? []).filter { $0.category == category }
+    }
+
+    func folderTotal(_ folder: URL) -> Int64 {
+        (folderResults[folder] ?? []).filter { $0.locked == nil }.reduce(0) { $0 + $1.size }
+    }
+
+    func addFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add Folder"
+        panel.message = "Choose folders for Mantos to scan, like your Projects folder."
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            let url = url.standardizedFileURL
+            if let reason = FolderScanner.refusalReason(for: url) {
+                folderRefusal = "Can't add \(url.lastPathComponent): \(reason)"
+                continue
+            }
+            guard !folders.contains(url) else { continue }
+            folders.append(url)
+            scanFolder(url)
+        }
+        saveFolders()
+        if let last = panel.urls.last?.standardizedFileURL, folders.contains(last) { sidebar = .folder(last) }
+    }
+
+    /// Removes the folder from Mantos's list. Nothing on disk is touched.
+    func removeFolder(_ folder: URL) {
+        selection.subtract((folderResults[folder] ?? []).map(\.url))
+        folders.removeAll { $0 == folder }
+        folderResults[folder] = nil
+        if sidebar == .folder(folder) { sidebar = .overview }
+        saveFolders()
+    }
+
+    private func saveFolders() {
+        UserDefaults.standard.set(folders.map(\.path), forKey: FolderScanner.foldersKey)
+    }
+
+    func scanFolder(_ folder: URL) {
+        guard !scanningFolders.contains(folder) else { return }
+        scanningFolders.insert(folder)
+        let running = RunningApps.snapshot()
+        let threshold = Scanner.largeFileThreshold
+        Task {
+            let items = await Task.detached(priority: .userInitiated) {
+                FolderScanner.scan(folder, minimumLargeFile: threshold, running: running)
+            }.value
+            self.selection.subtract((self.folderResults[folder] ?? []).map(\.url))
+            self.folderResults[folder] = items
+            self.scanningFolders.remove(folder)
+        }
+    }
+
+    func scan(_ category: CategoryID) {
+        guard !scanning.contains(category) else { return }
+        scanning.insert(category)
+        let running = RunningApps.snapshot()
+        Task {
+            let items = await Task.detached(priority: .userInitiated) {
+                await Scanner.scan(category, running: running)
+            }.value
+            // Drop stale selection for this category, then apply defaults.
+            let old = Set(self.items(in: category).map(\.url))
+            self.selection.subtract(old)
+            if category.selectedByDefault { self.selection.formUnion(items.filter { $0.locked == nil }.map(\.url)) }
+            self.results[category] = items
+            self.scanning.remove(category)
+            if self.scanning.isEmpty { self.hasScanned = true }
+            self.disk = DiskInfo.current()
+        }
+    }
+
+    // MARK: Selection
+
+    func toggle(_ item: CleanItem) {
+        guard item.locked == nil else { return }
+        if selection.contains(item.url) { selection.remove(item.url) } else { selection.insert(item.url) }
+    }
+
+    func selectAll(in category: CategoryID) {
+        selection.formUnion(items(in: category).filter { $0.locked == nil }.map(\.url))
+    }
+    func selectNone(in category: CategoryID) { selection.subtract(items(in: category).map(\.url)) }
+
+    // MARK: Cleaning
+
+    func cleanSelected() {
+        let targets = selectedItems.filter { $0.locked == nil }
+        guard !targets.isEmpty, !cleaning else { return }
+        cleaning = true
+        let permanent = UserDefaults.standard.bool(forKey: "deletePermanently")
+        let running = RunningApps.snapshot()
+        Task {
+            let report = await Task.detached(priority: .userInitiated) {
+                Cleaner.remove(targets, permanently: permanent, running: running)
+            }.value
+            let removed = Set(report.removed)
+            for category in CategoryID.allCases {
+                results[category]?.removeAll { removed.contains($0.url) }
+            }
+            for folder in folderResults.keys {
+                folderResults[folder]?.removeAll { removed.contains($0.url) }
+            }
+            selection.subtract(removed)
+            disk = DiskInfo.current()
+            lastReport = report
+            cleaning = false
+        }
+    }
+}
+
+struct CleanReport: Identifiable {
+    let id = UUID()
+    var removed: [URL] = []
+    var freed: Int64 = 0
+    var failures: [(name: String, reason: String)] = []
+    var movedToTrash: Bool
+}
+
+enum Cleaner {
+    static func remove(_ items: [CleanItem], permanently: Bool, running: RunningApps) -> CleanReport {
+        var report = CleanReport(movedToTrash: !permanently)
+        let fm = FileManager.default
+        for item in items {
+            guard Scanner.isSafeToRemove(item) else {
+                report.failures.append((item.name, "Outside the folders Mantos is allowed to clean."))
+                continue
+            }
+            // Check again: an app may have been opened, or a file opened, since the scan.
+            if let reason = Protection.lockReason(for: item.url, in: item.category, running: running) {
+                report.failures.append((item.name, "Skipped: \(reason)"))
+                continue
+            }
+            // Your own large files always go to the Trash, so a mistake can be undone.
+            // Same for anything found in a folder you added.
+            let permanently = permanently && item.category != .largeFiles && item.category != .projectJunk
+            do {
+                if permanently {
+                    try fm.removeItem(at: item.url)
+                } else {
+                    try fm.trashItem(at: item.url, resultingItemURL: nil)
+                }
+                report.removed.append(item.url)
+                report.freed += item.size
+            } catch {
+                // A folder may be partly removable (some files in use or protected).
+                if permanently, item.category != .largeFiles, removeContents(of: item.url) {
+                    report.freed += max(item.size - Scanner.allocatedSize(of: item.url), 0)
+                    report.failures.append((item.name, "Partly cleaned; some files are in use or protected."))
+                } else {
+                    report.failures.append((item.name, error.localizedDescription))
+                }
+            }
+        }
+        return report
+    }
+
+    /// Best-effort: delete what can be deleted inside a folder. Returns true if anything went.
+    private static func removeContents(of folder: URL) -> Bool {
+        let fm = FileManager.default
+        guard let kids = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return false }
+        var any = false
+        for kid in kids where (try? fm.removeItem(at: kid)) != nil { any = true }
+        return any
+    }
+}
