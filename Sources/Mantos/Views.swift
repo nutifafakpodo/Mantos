@@ -111,6 +111,12 @@ private struct Dialogs: ViewModifier {
                     ? "These items will be deleted right away and can't be recovered."
                     : "Items go to the Trash, so you can put them back. Space is freed once you empty the Trash."))
         }
+        .sheet(isPresented: Binding(get: { state.cleanProgress != nil }, set: { _ in })) {
+            if let progress = state.cleanProgress {
+                CleanProgressSheet(progress: progress) { state.stopCleaning() }
+                    .interactiveDismissDisabled()
+            }
+        }
         .alert(item: $state.lastReport) { report in
             Alert(title: Text("Freed \(formatBytes(report.freed))"), message: Text(reportText(report)))
         }
@@ -125,6 +131,7 @@ private struct Dialogs: ViewModifier {
     private func reportText(_ r: CleanReport) -> String {
         var text = "\(r.removed.count) items " + (r.movedToTrash ? "moved to the Trash." : "deleted.")
         if r.movedToTrash && !r.removed.isEmpty { text += " Empty the Trash to get the space back." }
+        if r.notStarted > 0 { text += "\n\nStopped: \(r.notStarted) items were left untouched." }
         if !r.failures.isEmpty {
             text += "\n\n\(r.failures.count) couldn't be fully removed:\n"
             text += r.failures.prefix(6).map { "• \($0.name): \($0.reason)" }.joined(separator: "\n")
@@ -463,5 +470,69 @@ struct FolderDetailView: View {
         } footer: {
             Text(cat.subtitle).font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Cleaning progress
+
+struct CleanProgressSheet: View {
+    let progress: CleanProgress
+    let onStop: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: progress.movingToTrash ? "trash" : "trash.slash")
+                    .font(.title2).foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(progress.stopping ? "Stopping…"
+                         : progress.movingToTrash ? "Moving to the Trash…" : "Deleting…")
+                        .font(.headline)
+                    Text("\(min(progress.done + 1, progress.total)) of \(progress.total) items")
+                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer()
+                Text("\(Int(progress.fraction * 100))%")
+                    .font(.title3.bold()).monospacedDigit()
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.18))
+                    Capsule()
+                        .fill(LinearGradient(colors: [.teal, .accentColor], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(geo.size.width * progress.fraction, progress.fraction > 0 ? 10 : 0))
+                }
+            }
+            .frame(height: 10)
+            .animation(.easeOut(duration: 0.25), value: progress.fraction)
+            .accessibilityElement()
+            .accessibilityLabel("Cleaning progress")
+            .accessibilityValue("\(Int(progress.fraction * 100)) percent")
+
+            HStack {
+                Text(progress.current)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(formatBytes(progress.doneBytes)) of \(formatBytes(progress.totalBytes))")
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            .font(.caption)
+
+            HStack {
+                Text(progress.stopping ? "Finishing the current item, then stopping."
+                                       : "Stop ends after the current item.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                Spacer()
+                Button("Stop", action: onStop)
+                    .disabled(progress.stopping)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
     }
 }

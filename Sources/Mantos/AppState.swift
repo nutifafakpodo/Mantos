@@ -11,6 +11,8 @@ final class AppState: ObservableObject {
     @Published var hasScanned = false
     @Published var disk = DiskInfo.current()
     @Published var lastReport: CleanReport?
+    @Published var cleanProgress: CleanProgress?
+    private var stopFlag = StopFlag()
     @Published var sidebar: SidebarItem? = .overview
 
     // Folders you add (e.g. Projects). Saved between launches.
@@ -151,9 +153,20 @@ final class AppState: ObservableObject {
         cleaning = true
         let permanent = UserDefaults.standard.bool(forKey: "deletePermanently")
         let running = RunningApps.snapshot()
+        let stop = StopFlag()
+        stopFlag = stop
+        let totalBytes = targets.reduce(0) { $0 + $1.size }
+        cleanProgress = CleanProgress(total: targets.count, done: 0, totalBytes: totalBytes, doneBytes: 0,
+                                      current: targets[0].name, movingToTrash: !permanent)
         Task {
             let report = await Task.detached(priority: .userInitiated) {
-                Cleaner.remove(targets, permanently: permanent, running: running)
+                Cleaner.remove(targets, permanently: permanent, running: running, stop: stop) { done, bytes, current in
+                    DispatchQueue.main.async {
+                        self.cleanProgress?.done = done
+                        self.cleanProgress?.doneBytes = bytes
+                        self.cleanProgress?.current = current
+                    }
+                }
             }.value
             let removed = Set(report.removed)
             for category in CategoryID.allCases {
@@ -164,10 +177,41 @@ final class AppState: ObservableObject {
             }
             selection.subtract(removed)
             disk = DiskInfo.current()
-            lastReport = report
+            cleanProgress?.done = targets.count
+            cleanProgress?.doneBytes = totalBytes
+            try? await Task.sleep(nanoseconds: 400_000_000) // let the bar reach the end
+            cleanProgress = nil
             cleaning = false
+            try? await Task.sleep(nanoseconds: 350_000_000) // let the sheet close before the summary
+            lastReport = report
         }
     }
+
+    /// Stops after the item being removed right now. Nothing is left half-done.
+    func stopCleaning() {
+        stopFlag.set()
+        cleanProgress?.stopping = true
+    }
+}
+
+struct CleanProgress {
+    var total: Int
+    var done: Int
+    var totalBytes: Int64
+    var doneBytes: Int64
+    var current: String
+    var movingToTrash: Bool
+    var stopping = false
+
+    var fraction: Double { totalBytes > 0 ? min(Double(doneBytes) / Double(totalBytes), 1) : 0 }
+}
+
+/// A thread-safe "please stop" switch shared with the background cleaner.
+final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func set() { lock.lock(); value = true; lock.unlock() }
 }
 
 struct CleanReport: Identifiable {
@@ -176,13 +220,22 @@ struct CleanReport: Identifiable {
     var freed: Int64 = 0
     var failures: [(name: String, reason: String)] = []
     var movedToTrash: Bool
+    var notStarted = 0   // items left alone because you pressed Stop
 }
 
 enum Cleaner {
-    static func remove(_ items: [CleanItem], permanently: Bool, running: RunningApps) -> CleanReport {
+    static func remove(_ items: [CleanItem], permanently: Bool, running: RunningApps,
+                       stop: StopFlag, progress: @escaping (Int, Int64, String) -> Void) -> CleanReport {
         var report = CleanReport(movedToTrash: !permanently)
         let fm = FileManager.default
-        for item in items {
+        var bytesDone: Int64 = 0
+        for (index, item) in items.enumerated() {
+            if stop.isSet {
+                report.notStarted = items.count - index
+                break
+            }
+            progress(index, bytesDone, item.name)
+            defer { bytesDone += item.size; progress(index + 1, bytesDone, item.name) }
             guard Scanner.isSafeToRemove(item) else {
                 report.failures.append((item.name, "Outside the folders Mantos is allowed to clean."))
                 continue
