@@ -37,5 +37,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSDownloadsFolderUsageDescription</key><string>Mantos looks for old installers (.dmg, .pkg) in your Downloads folder.</string>
 </dict></plist>
 PLIST
-codesign --force --deep --sign - "$APP"
+# Sign with a stable local identity when this Mac has one, so macOS keeps
+# privacy permissions (like Full Disk Access) across rebuilds. Otherwise ad-hoc.
+IDENTITY="Mantos Local Signing"
+if security find-identity -v -p codesigning | grep -q "\"$IDENTITY\""; then
+  codesign --force --deep --sign "$IDENTITY" "$APP"
+else
+  codesign --force --deep --sign - "$APP"
+fi
 echo "Built $APP"

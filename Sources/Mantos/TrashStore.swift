@@ -103,7 +103,11 @@ enum TrashStore {
         var result: [String: URL] = [:]
         for (trashedName, folder) in folders {
             let originalName = names[trashedName] ?? trashedName
-            let path = "/" + folder + (folder.hasSuffix("/") || folder.isEmpty ? "" : "/") + originalName
+            var path = "/" + folder + (folder.hasSuffix("/") || folder.isEmpty ? "" : "/") + originalName
+            // Finder records paths on the data volume ("/System/Volumes/Data/Users/…");
+            // the same folders are reachable at their usual place ("/Users/…").
+            let dataVolume = "/System/Volumes/Data"
+            if path.hasPrefix(dataVolume + "/") { path = String(path.dropFirst(dataVolume.count)) }
             result[trashedName] = URL(fileURLWithPath: path)
         }
         return result

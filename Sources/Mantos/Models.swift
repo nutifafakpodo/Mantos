@@ -121,6 +121,9 @@ enum SidebarItem: Hashable {
     case trash
 }
 
+/// "1 item", "3 items".
+func countLabel(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
 func formatBytes(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }

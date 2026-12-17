@@ -239,7 +239,7 @@ final class AppState: ObservableObject {
             catch { problems.append("• \(item.name): \(error.localizedDescription)") }
         }
         trashSelection.removeAll()
-        trashMessage = "\(restored) items put back where they came from."
+        trashMessage = "\(countLabel(restored, "item")) put back where they came from."
             + (problems.isEmpty ? "" : "\n\nNot restored:\n" + problems.joined(separator: "\n"))
         loadTrash()
     }
@@ -277,8 +277,8 @@ final class AppState: ObservableObject {
             disk = DiskInfo.current()
             loadTrash()
             try? await Task.sleep(nanoseconds: 350_000_000)
-            trashMessage = "\(deleted) items deleted for good."
-                + (notStarted > 0 ? " Stopped: \(notStarted) items left in the Trash." : "")
+            trashMessage = "\(countLabel(deleted, "item")) deleted for good."
+                + (notStarted > 0 ? " Stopped: \(countLabel(notStarted, "item")) left in the Trash." : "")
                 + (problems.isEmpty ? "" : "\n\nCouldn't delete:\n" + problems.joined(separator: "\n"))
         }
     }

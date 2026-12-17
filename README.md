@@ -60,6 +60,9 @@ Add a folder (toolbar **Add Folder** or **Add Folder…** in the sidebar) and Ma
 - **Android emulators** go to the Trash. You can create them again in Android Studio's Device Manager.
 - The newest runtime of each platform is always kept, and anything running is locked. Runtime removal and resets can't be undone from the Trash; the confirmation says so.
 
+### Trash
+See what's in your Trash with sizes, when each item was trashed and where it came from. Tick items to **Put Back** (to their original folder; " (restored)" is added if the name is taken) or **Delete Permanently**, or **Empty Trash**. macOS protects the Trash, so this needs **Full Disk Access**: System Settings → Privacy & Security → Full Disk Access → turn on Mantos, then reopen it.
+
 ### Progress and Stop
 While cleaning, a progress window shows the percentage (by size), the item count, and the item being removed. **Stop** ends after the current item; the summary says how many items were left untouched.
 
@@ -79,3 +82,5 @@ Mantos is built to never break macOS or your apps:
 ./scripts/make_dmg.sh    # build/Mantos.dmg
 ```
 Needs Xcode 16 or later (Swift 5.10+).
+
+Builds are signed ad-hoc, so macOS treats every rebuild as a new app and forgets privacy permissions like Full Disk Access. If your login keychain has a code-signing certificate named **Mantos Local Signing**, `build_app.sh` signs with it instead and permissions stick across rebuilds.

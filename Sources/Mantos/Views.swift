@@ -144,14 +144,14 @@ private struct Dialogs: ViewModifier {
     }
 
     private var confirmTitle: String {
-        "Clean \(state.selectedItems.count) items (\(formatBytes(state.selectedSize)))?"
+        "Clean \(countLabel(state.selectedItems.count, "item")) (\(formatBytes(state.selectedSize)))?"
     }
 
     private func reportText(_ r: CleanReport) -> String {
-        var text = "\(r.removed.count) items " + (r.movedToTrash ? "moved to the Trash." : "deleted.")
+        var text = "\(countLabel(r.removed.count, "item")) " + (r.movedToTrash ? "moved to the Trash." : "deleted.")
         if r.movedToTrash && !r.removed.isEmpty { text += " Empty the Trash to get the space back." }
         if r.toolRemoved > 0 { text += "\n\n\(r.toolRemoved) simulator items were removed with Xcode's simulator tool." }
-        if r.notStarted > 0 { text += "\n\nStopped: \(r.notStarted) items were left untouched." }
+        if r.notStarted > 0 { text += "\n\nStopped: \(countLabel(r.notStarted, "item")) were left untouched." }
         if !r.failures.isEmpty {
             text += "\n\n\(r.failures.count) couldn't be fully removed:\n"
             text += r.failures.prefix(6).map { "• \($0.name): \($0.reason)" }.joined(separator: "\n")
@@ -165,7 +165,7 @@ extension ContentView {
     var cleanBar: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(state.selectedItems.count) items selected").font(.headline)
+                Text("\(countLabel(state.selectedItems.count, "item")) selected").font(.headline)
                 Text(formatBytes(state.selectedSize)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
@@ -510,7 +510,7 @@ struct CleanProgressSheet: View {
                     Text(progress.stopping ? "Stopping…"
                          : progress.title ?? (progress.movingToTrash ? "Moving to the Trash…" : "Deleting…"))
                         .font(.headline)
-                    Text("\(min(progress.done + 1, progress.total)) of \(progress.total) items")
+                    Text("\(min(progress.done + 1, progress.total)) of \(countLabel(progress.total, "item"))")
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer()
@@ -606,8 +606,8 @@ struct TrashView: View {
 
     private var confirmTitle: String {
         switch confirm {
-        case .emptyAll: "Delete all \(state.trashItems.count) items in the Trash (\(formatBytes(state.trashTotal)))?"
-        default: "Delete \(state.trashSelection.count) items for good (\(formatBytes(state.trashSelectedSize)))?"
+        case .emptyAll: "Delete all \(countLabel(state.trashItems.count, "item")) in the Trash (\(formatBytes(state.trashTotal)))?"
+        default: "Delete \(countLabel(state.trashSelection.count, "item")) for good (\(formatBytes(state.trashSelectedSize)))?"
         }
     }
 
@@ -622,7 +622,7 @@ struct TrashView: View {
                 Text("Put items back where they came from, or delete them for good. Space is only freed once they're deleted.")
                     .foregroundStyle(.secondary)
                 if !state.trashItems.isEmpty {
-                    Text("\(formatBytes(state.trashTotal)) in \(state.trashItems.count) items")
+                    Text("\(formatBytes(state.trashTotal)) in \(countLabel(state.trashItems.count, "item"))")
                         .font(.callout).monospacedDigit()
                 }
             }
@@ -641,7 +641,7 @@ struct TrashView: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(state.trashSelection.count) items selected").font(.headline)
+                Text("\(countLabel(state.trashSelection.count, "item")) selected").font(.headline)
                 Text(formatBytes(state.trashSelectedSize)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
