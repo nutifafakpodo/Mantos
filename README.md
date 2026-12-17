@@ -39,13 +39,14 @@ Requires macOS 14 (Sonoma) or later on an Apple silicon Mac (M1 or newer).
 ## What it finds
 | Section | Where | Ticked for you |
 |---|---|---|
-| App Caches | `~/Library/Caches` | yes |
+| App Caches | `~/Library/Caches`, plus cache folders inside app data for Chromium/Electron apps (VS Code, Cursor, Postman…) | yes |
 | Log Files | `~/Library/Logs` | yes |
 | Temporary Files | `$TMPDIR`, untouched for 3+ days | yes |
 | Xcode Junk | DerivedData, DeviceSupport, simulator caches | yes |
 | Developer Caches | npm, npx, NuGet, Bun, pub, Yarn, pnpm, Gradle, Cargo, CocoaPods | no |
 | Old Installers | `.dmg` / `.pkg` / `.xip` / `.iso` in Downloads | no |
 | Large Files | your home folder, size limit you pick (100 MB – 5 GB) | no |
+| Simulators & Emulators | old iOS/iPadOS simulator runtimes, simulator data, Android emulators | no |
 | **My Folders** | any folder you add, e.g. `~/Projects` | no |
 
 ### My Folders
@@ -53,10 +54,19 @@ Add a folder (toolbar **Add Folder** or **Add Folder…** in the sidebar) and Ma
 - **Rebuildable project files** your tools recreate on demand: `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.angular`, `.parcel-cache`, `.expo`, `Pods`, `.gradle`, `.cxx`, `DerivedData`, `.dart_tool`, `__pycache__` and Python tool caches. Some only count when the matching project file sits next to them: `target` (Cargo.toml), `build` (Gradle or Flutter), `.build` (Package.swift), `bin`/`obj` (.csproj/.fsproj). Each item says how it comes back, e.g. "Restore with npm install".
 - **Large files** in that folder.
 
+### Simulators & Emulators
+- **Old simulator runtimes** (e.g. an older iOS version) are removed with Apple's own `xcrun simctl runtime delete`. Xcode can download them again.
+- **Simulators** can be reset with `xcrun simctl erase`, which removes the apps and data installed in them.
+- **Android emulators** go to the Trash. You can create them again in Android Studio's Device Manager.
+- The newest runtime of each platform is always kept, and anything running is locked. Runtime removal and resets can't be undone from the Trash; the confirmation says so.
+
+### Progress and Stop
+While cleaning, a progress window shows the percentage (by size), the item count, and the item being removed. **Stop** ends after the current item; the summary says how many items were left untouched.
+
 ## Safety rules
 Mantos is built to never break macOS or your apps:
 - **macOS-owned caches** (`com.apple.*`, CloudKit, Siri, Family, Maps…) are locked.
-- **Open apps:** caches, logs and temp files of apps that are running are locked until you quit them. Xcode and Simulator data is locked while they're open.
+- **Open apps:** caches, logs and temp files of apps that are running are locked until you quit them, including folders whose name starts with an open app's name. Xcode data is locked while Xcode is open; running simulators and emulators are locked, and so is any runtime a running simulator uses.
 - **Open files:** large files and installers that another app has open, or that are mounted, are locked.
 - **Never searched:** `~/Library`, `~/Applications`, hidden folders (`.git`, `.venv`, `.docker`…), app bundles and photo libraries. Mantos also refuses to add system folders like `/System`, `/Library` or the whole disk.
 - Locked items show a 🔒 and the reason. They can't be selected, and every rule is checked again right before anything is removed.
