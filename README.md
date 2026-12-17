@@ -2,12 +2,39 @@
 
 A native Mac app that frees up disk space by finding caches, logs, temp files, build caches and large files, without removing anything macOS or your apps need.
 
-## Install
-1. Download **Mantos.dmg** from the [latest release](../../releases/latest).
-2. Open it and drag **Mantos** into **Applications**.
-3. The first time, macOS will say it can't check the app for malicious software, because Mantos isn't signed with a paid Apple Developer ID. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Mantos.
+## Install (free)
+Mantos is free. It isn't signed with a paid Apple Developer ID, so macOS shows a warning the first time you open it. These steps get you past it once, and after that Mantos opens normally.
 
-Requires macOS 14 or later.
+### 1. Download and copy the app
+1. Download **Mantos.dmg** from the [latest release](../../releases/latest).
+2. Open the DMG and drag **Mantos** onto the **Applications** folder.
+3. Open **Mantos** from your Applications folder.
+
+### 2. If you see "Mantos" Not Opened
+macOS says *"Apple could not verify 'Mantos' is free of malware…"*. This happens with any app not signed by a paid Apple developer account; it doesn't mean anything was found in Mantos.
+
+Click **Done**, not **Move to Trash**. Then allow Mantos using **one** of these options:
+
+#### Option A: System Settings (no Terminal)
+1. Open **System Settings → Privacy & Security**.
+2. Scroll down to **Security**. You'll see a line saying *"Mantos" was blocked to protect your Mac*.
+3. Click **Open Anyway**.
+4. Confirm with your password or Touch ID, then click **Open Anyway** again if asked.
+
+On recent macOS versions, right-clicking the app and choosing **Open** no longer gets past this warning. Use Option A or B.
+
+#### Option B: Terminal (one command)
+Open **Terminal** (Applications → Utilities) and run:
+```bash
+xattr -dr com.apple.quarantine /Applications/Mantos.app
+```
+This removes the "downloaded from the internet" mark macOS puts on the app. Then open Mantos as usual. Only do this for apps you trust: Mantos is open source, so you can read every line in this repo first.
+
+### 3. First launch
+- Mantos starts scanning right away. Nothing is removed until you click **Clean** and confirm.
+- macOS may ask to let Mantos access **Desktop**, **Documents** or **Downloads**. Allow it if you want Mantos to look for large files and old installers there.
+
+Requires macOS 14 (Sonoma) or later on an Apple silicon Mac (M1 or newer).
 
 ## What it finds
 | Section | Where | Ticked for you |
